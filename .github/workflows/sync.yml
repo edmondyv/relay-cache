@@ -1,0 +1,70 @@
+name: sync
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      loop_minutes:
+        description: "Minutes to keep running (0 = once)"
+        default: "0"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ${{ (github.event.inputs.loop_minutes != '' && github.event.inputs.loop_minutes != '0') && 'watch' || 'single' }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    env:
+      DATA_DIR: out
+      KEY: ${{ secrets.KEY }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run
+        run: |
+          git fetch -q --depth=1 origin data 2>/dev/null || true
+          fresh() {
+            git rev-parse -q --verify origin/data >/dev/null || { echo 99999; return; }
+            echo $(( $(date +%s) - $(git log -1 --format=%ct origin/data) ))
+          }
+          publish() {
+            [ -f out/data.enc ] || return 0
+            rm -rf pub && mkdir pub && cp out/data.enc pub/ && cp out/history.pub.enc pub/history.enc
+            (cd pub && git init -q -b data && git config user.name "sync-bot" \
+              && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
+              && git add -A && git commit -q -m "update" \
+              && git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data) || echo "publish failed"
+          }
+          mkdir -p out
+          if [ "$LOOP_MINUTES" -le 0 ] && [ "$(fresh)" -lt 360 ]; then echo "fresh, skipping"; exit 0; fi
+          git show origin/data:history.enc > out/history.enc 2>/dev/null || rm -f out/history.enc
+          [ -f out/history.enc ] && cp out/history.enc out/history.pub.enc
+          start=$(date +%s); n=0
+          while true; do
+            rc=0; node run.mjs || rc=$?
+            if [ "$rc" -eq 3 ]; then echo "done: disabling"; gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY" || true; exit 0; fi
+            n=$((n + 1))
+            if [ $((n % 5)) -eq 1 ] || [ ! -f out/history.pub.enc ]; then cp out/history.enc out/history.pub.enc 2>/dev/null || true; fi
+            publish
+            elapsed=$(( ($(date +%s) - start) / 60 ))
+            if [ "$LOOP_MINUTES" -le 0 ] || [ "$elapsed" -ge "$LOOP_MINUTES" ]; then break; fi
+            now=$(date +%s); wait=$(( 120 - now % 120 + 15 )); [ "$wait" -gt 135 ] && wait=$(( wait - 120 )); sleep "$wait"
+          done
+          cp out/history.enc out/history.pub.enc 2>/dev/null && publish
+
+      - name: Next
+        if: ${{ always() && github.event.inputs.loop_minutes != '' && github.event.inputs.loop_minutes != '0' }}
+        run: |
+          state=$(gh workflow view sync.yml --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || echo active)
+          [ "$state" = "active" ] && gh workflow run sync.yml --repo "$GITHUB_REPOSITORY" --ref main -f loop_minutes="$LOOP_MINUTES" || true
