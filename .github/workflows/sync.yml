@@ -29,6 +29,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
       EXTRA: "0FCL 1FCL"
+      FULL: "0FCL"
     steps:
       - uses: actions/checkout@v4
 
@@ -62,10 +63,12 @@ jobs:
           done
           start=$(date +%s); n=0
           while true; do
-            rc=0; node run.mjs || rc=$?
+            # G2SQ (site in maintenance): its own members only, plus the phone alarm, which finds the player in
+            # whichever clan he's in; 0FCL gets the full run (the clans around it too)
+            rc=0; RIVALS=0 node run.mjs || rc=$?
             if [ "$rc" -eq 3 ]; then echo "done: disabling"; gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY" || true; exit 0; fi
             # the same for other clans, lightweight: their own members only, no alarm
-            for c in $EXTRA; do CLAN="$c" DATA_DIR="out-$c" RIVALS=0 NTFY_TOPIC= DISCORD_WEBHOOK= node run.mjs > /dev/null 2>&1 || true; done
+            for c in $EXTRA; do R=0; [ "$c" = "$FULL" ] && R=1; CLAN="$c" DATA_DIR="out-$c" RIVALS=$R NTFY_TOPIC= DISCORD_WEBHOOK= node run.mjs > /dev/null 2>&1 || true; done
             n=$((n + 1))
             if [ $((n % 5)) -eq 1 ] || [ ! -f out/history.pub.enc ]; then cp out/history.enc out/history.pub.enc 2>/dev/null || true; fi
             for c in $EXTRA; do if [ $((n % 5)) -eq 1 ] || [ ! -f "out-$c/history.pub.enc" ]; then cp "out-$c/history.enc" "out-$c/history.pub.enc" 2>/dev/null || true; fi; done
