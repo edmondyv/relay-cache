@@ -28,6 +28,7 @@ jobs:
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
+      EXTRA: "0FCL 1FCL"
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +42,10 @@ jobs:
           publish() {
             [ -f out/data.enc ] || return 0
             rm -rf pub && mkdir pub && cp out/data.enc pub/ && cp out/history.pub.enc pub/history.enc
+            for c in $EXTRA; do
+              [ -f "out-$c/data.enc" ] && cp "out-$c/data.enc" "pub/data-$c.enc"
+              [ -f "out-$c/history.pub.enc" ] && cp "out-$c/history.pub.enc" "pub/history-$c.enc"
+            done
             (cd pub && git init -q -b data && git config user.name "sync-bot" \
               && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
               && git add -A && git commit -q -m "update" \
@@ -50,18 +55,28 @@ jobs:
           if [ "$LOOP_MINUTES" -le 0 ] && [ "$(fresh)" -lt 360 ]; then echo "fresh, skipping"; exit 0; fi
           git show origin/data:history.enc > out/history.enc 2>/dev/null || rm -f out/history.enc
           [ -f out/history.enc ] && cp out/history.enc out/history.pub.enc
+          for c in $EXTRA; do
+            mkdir -p "out-$c"
+            git show "origin/data:history-$c.enc" > "out-$c/history.enc" 2>/dev/null || rm -f "out-$c/history.enc"
+            [ -f "out-$c/history.enc" ] && cp "out-$c/history.enc" "out-$c/history.pub.enc"
+          done
           start=$(date +%s); n=0
           while true; do
             rc=0; node run.mjs || rc=$?
             if [ "$rc" -eq 3 ]; then echo "done: disabling"; gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY" || true; exit 0; fi
+            # the same for other clans, lightweight: their own members only, no alarm
+            for c in $EXTRA; do CLAN="$c" DATA_DIR="out-$c" RIVALS=0 NTFY_TOPIC= DISCORD_WEBHOOK= node run.mjs > /dev/null 2>&1 || true; done
             n=$((n + 1))
             if [ $((n % 5)) -eq 1 ] || [ ! -f out/history.pub.enc ]; then cp out/history.enc out/history.pub.enc 2>/dev/null || true; fi
+            for c in $EXTRA; do if [ $((n % 5)) -eq 1 ] || [ ! -f "out-$c/history.pub.enc" ]; then cp "out-$c/history.enc" "out-$c/history.pub.enc" 2>/dev/null || true; fi; done
             publish
             elapsed=$(( ($(date +%s) - start) / 60 ))
             if [ "$LOOP_MINUTES" -le 0 ] || [ "$elapsed" -ge "$LOOP_MINUTES" ]; then break; fi
             now=$(date +%s); wait=$(( 120 - now % 120 + 15 )); [ "$wait" -gt 135 ] && wait=$(( wait - 120 )); sleep "$wait"
           done
-          cp out/history.enc out/history.pub.enc 2>/dev/null && publish
+          cp out/history.enc out/history.pub.enc 2>/dev/null
+          for c in $EXTRA; do cp "out-$c/history.enc" "out-$c/history.pub.enc" 2>/dev/null || true; done
+          publish
 
       - name: Next
         if: ${{ always() && github.event.inputs.loop_minutes != '' && github.event.inputs.loop_minutes != '0' }}
