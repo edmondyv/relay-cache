@@ -68,7 +68,10 @@ jobs:
             rc=0; RIVALS=0 node run.mjs || rc=$?
             if [ "$rc" -eq 3 ]; then echo "done: disabling"; gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY" || true; exit 0; fi
             # the same for other clans, lightweight: their own members only, no alarm
-            for c in $EXTRA; do R=0; [ "$c" = "$FULL" ] && R=1; CLAN="$c" DATA_DIR="out-$c" RIVALS=$R NTFY_TOPIC= DISCORD_WEBHOOK= node run.mjs > /dev/null 2>&1 || true; done
+            # (first run: history of the other clans taken from G2SQ's copy; the lightweight ones borrow the
+            # other clans' member detail from the full one every run)
+            for c in $EXTRA; do R=0; RF="out-$FULL/history.enc"; [ "$c" = "$FULL" ] && { R=1; RF=""; }
+              CLAN="$c" DATA_DIR="out-$c" RIVALS=$R SEED_FROM="out/history.enc" RIVALS_FROM="$RF" NTFY_TOPIC= DISCORD_WEBHOOK= node run.mjs > /dev/null 2>&1 || true; done
             n=$((n + 1))
             if [ $((n % 5)) -eq 1 ] || [ ! -f out/history.pub.enc ]; then cp out/history.enc out/history.pub.enc 2>/dev/null || true; fi
             for c in $EXTRA; do if [ $((n % 5)) -eq 1 ] || [ ! -f "out-$c/history.pub.enc" ]; then cp "out-$c/history.enc" "out-$c/history.pub.enc" 2>/dev/null || true; fi; done
