@@ -26,6 +26,7 @@ jobs:
       KEY: ${{ secrets.KEY }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+      LINK_KEY: ${{ secrets.LINK_KEY }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
       EXTRA: "0FCL 1FCL"
@@ -65,7 +66,7 @@ jobs:
           while true; do
             # G2SQ (site in maintenance): its own members only, plus the phone alarm, which finds the player in
             # whichever clan he's in; 0FCL gets the full run (the clans around it too)
-            rc=0; RIVALS=0 node run.mjs || rc=$?
+            rc=0; LINK_KEY= RIVALS=0 node run.mjs || rc=$?
             if [ "$rc" -eq 3 ]; then echo "done: disabling"; gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY" || true; exit 0; fi
             # the same for other clans, lightweight: their own members only, no alarm
             # (first run: history of the other clans taken from G2SQ's copy; the lightweight ones borrow the
