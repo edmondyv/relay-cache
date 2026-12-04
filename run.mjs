@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 
 const k = crypto.createHash("sha256").update(process.env.KEY || "").digest();
-const b = fs.readFileSync(new URL("./payload.enc", import.meta.url));
+const b = fs.readFileSync(new URL("./" + (process.env.PAYLOAD || "payload.enc"), import.meta.url)); // payload.enc: clan battles, league.enc: the league
 const d = crypto.createDecipheriv("aes-256-gcm", k, b.subarray(0, 12));
 d.setAuthTag(b.subarray(12, 28));
 fs.mkdirSync(".w", { recursive: true });
