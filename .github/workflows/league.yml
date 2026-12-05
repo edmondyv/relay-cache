@@ -1,36 +1,69 @@
 name: league
 
+# GitHub runs scheduled jobs late or not at all on busy hours, so during a season one job keeps running and reads
+# every 5 minutes (loop_minutes), then starts the next one; the schedule only restarts it if that chain breaks.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      loop_minutes:
+        description: "Minutes to keep running (0 = once)"
+        default: "0"
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
-  group: league
+  group: ${{ (github.event.inputs.loop_minutes != '' && github.event.inputs.loop_minutes != '0') && 'league-watch' || 'league-single' }}
   cancel-in-progress: false
 
 jobs:
   league:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 358
     env:
       KEY: ${{ secrets.KEY }}
       DATA_DIR: out
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Run
         run: |
           mkdir -p out
-          if git fetch -q --depth=1 origin league 2>/dev/null; then git show origin/league:history.enc > out/history.enc 2>/dev/null || rm -f out/history.enc; fi
-          PAYLOAD=league.enc node run.mjs
-          [ -f out/league.enc ] || { echo "nothing new"; exit 0; }
-          rm -rf pub && mkdir pub && cp out/league.enc out/history.enc pub/
-          cd pub && git init -q -b league && git config user.name "sync-bot" \
-            && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
-            && git add -A && git commit -q -m "update" \
-            && git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" league
+          fresh() {
+            git fetch -q --depth=1 origin league 2>/dev/null || { echo 99999; return; }
+            echo $(( $(date +%s) - $(git log -1 --format=%ct origin/league) ))
+          }
+          # a scheduled run while the loop is alive: nothing to do
+          if [ "$LOOP_MINUTES" -le 0 ] && [ "$(fresh)" -lt 900 ]; then echo "fresh, skipping"; exit 0; fi
+          git fetch -q --depth=1 origin league 2>/dev/null && { git show origin/league:history.enc > out/history.enc 2>/dev/null || rm -f out/history.enc; }
+          publish() {
+            [ -f out/league.enc ] || return 0
+            rm -rf pub && mkdir pub && cp out/league.enc out/history.enc pub/
+            (cd pub && git init -q -b league && git config user.name "sync-bot" \
+              && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
+              && git add -A && git commit -q -m "update" \
+              && git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" league) || echo "publish failed"
+          }
+          start=$(date +%s)
+          while true; do
+            rm -f out/league.enc
+            rc=0; PAYLOAD=league.enc node run.mjs || rc=$?
+            publish
+            # no live season: stop the chain (the schedule picks the next season up)
+            if [ "$rc" -eq 4 ]; then echo "no live season"; echo "stop" > out/stop; break; fi
+            elapsed=$(( ($(date +%s) - start) / 60 ))
+            if [ "$LOOP_MINUTES" -le 0 ] || [ "$elapsed" -ge "$LOOP_MINUTES" ]; then break; fi
+            now=$(date +%s); sleep $(( 300 - now % 300 + 20 ))
+          done
+          # a scheduled run that found a live season and no loop: start one
+          if [ "$LOOP_MINUTES" -le 0 ] && [ ! -f out/stop ] && [ "$rc" -eq 0 ]; then gh workflow run league.yml --repo "$GITHUB_REPOSITORY" --ref main -f loop_minutes=345 || true; fi
+          [ -f out/stop ] && echo "stop" > stop.flag || true
+
+      - name: Next
+        if: ${{ always() && github.event.inputs.loop_minutes != '' && github.event.inputs.loop_minutes != '0' && hashFiles('stop.flag') == '' }}
+        run: gh workflow run league.yml --repo "$GITHUB_REPOSITORY" --ref main -f loop_minutes="$LOOP_MINUTES" || true
