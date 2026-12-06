@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 358
     env:
       KEY: ${{ secrets.KEY }}
+      POLL_KEY: ${{ secrets.POLL_KEY }}
       DATA_DIR: out
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LOOP_MINUTES: ${{ github.event.inputs.loop_minutes || '0' }}
